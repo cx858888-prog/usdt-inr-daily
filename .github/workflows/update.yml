@@ -1,0 +1,48 @@
+name: Update USDT/INR data
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # 01:17 UTC = 06:47 IST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the latest CSV from CryptoSaral
+        run: |
+          set -euo pipefail
+          mkdir -p data
+          curl -fsSL --retry 3 --retry-delay 20 \
+            -A "usdt-inr-daily dataset (+https://github.com/${GITHUB_REPOSITORY})" \
+            https://cryptosaral.com/data/usdt-inr.csv -o /tmp/new.csv
+          head -1 /tmp/new.csv | grep -qx 'day,currency,usdt_price_median,usdt_lowest_buy,usdt_best_sell,binance_p2p_buy,reference_usd_rate,premium_pct,snapshots,source'
+          new_rows=$(wc -l < /tmp/new.csv)
+          old_rows=$( [ -f data/usdt-inr.csv ] && wc -l < data/usdt-inr.csv || echo 0 )
+          echo "rows: old=$old_rows new=$new_rows"
+          if [ "$new_rows" -lt 100 ] || [ "$new_rows" -lt "$old_rows" ]; then
+            echo "Download looks incomplete; keeping the existing file." >&2
+            exit 1
+          fi
+          mv /tmp/new.csv data/usdt-inr.csv
+
+      - name: Commit when the data changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/usdt-inr.csv
+          if git diff --cached --quiet; then
+            echo "No change today."
+            exit 0
+          fi
+          git commit -m "data: $(date -u +%F)"
+          git push
